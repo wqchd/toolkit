@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  /* 卡片 = 边框内（外边透明） */
+  #card {
+    position: absolute; left: 6px; right: 6px; top: 5px; bottom: 5px;
+    width: auto; height: auto; padding: 0 15px;
+    border-radius: 12px; overflow: hidden;
+    background: linear-gradient(180deg, rgba(9,13,38,.55), rgba(15,10,44,.65));
+    border: 1px solid rgba(143,134,255,.6);
+    box-shadow: inset 0 0 12px rgba(143,134,255,.25);
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    max-width: none; min-width: 0; flex: 0 0 auto;
+    opacity: .86;                       /* 半透明：盖在宿主确认卡片上也能看清下面 */
+    backdrop-filter: blur(2px);
+    transition: border-color .3s, box-shadow .3s;
+    white-space: nowrap;
+  }
+  #bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #dot, #text { position: relative; z-index: 1; }
+  #dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: #8f86ff; box-shadow: 0 0 8px #8f86ff; }
+  /* 水滴滴入湖面的涟漪：两圈错峰扩散 */
+  #dot::before, #dot::after {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    border: 1px solid var(--rip, #8f86ff);
+    animation: ripple 2s ease-out infinite;
+    pointer-events: none;
+  }
+  #dot::after { animation-delay: 1s; }
+  @keyframes ripple {
+    0%   { transform: scale(1);   opacity: .85; }
+    70%  { opacity: .25; }
+    100% { transform: scale(3.6); opacity: 0; }
+  }
+  #text {
+    font-size: 13px; font-weight: 600; letter-spacing: .3px; color: #eef6ff;
+    text-shadow: 0 0 9px #8f86ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #card[data-state="thinking"]   { border-color: rgba(83,230,255,.85); box-shadow: inset 0 0 14px rgba(83,230,255,.3); }
+  #card[data-state="idle"]       { border-color: rgba(143,134,255,.6);  box-shadow: inset 0 0 12px rgba(143,134,255,.22); }
+  #card[data-state="allow"]      { border-color: rgba(87,255,168,.9);   box-shadow: inset 0 0 22px rgba(87,255,168,.5); }
+  #card[data-state="needconfirm"]{ border-color: rgba(255,179,71,.9);   box-shadow: inset 0 0 15px rgba(255,179,71,.32); }
+  #card[data-state="finished"]   { border-color: rgba(255,210,77,.85);  box-shadow: inset 0 0 15px rgba(255,210,77,.3); }
+
+  /* 贴边变球：只显示圆点 + 涟漪 */
+  body.ball #text { display: none; }
+  body.ball #card {
+    width: 34px; padding: 0; border-radius: 50%;
+    justify-content: center;
+  }
+  body.ball-left #card { left: 6px; right: auto; }
+  body.ball-right #card { right: 6px; left: auto; }
+  body.ball #card::after { display: none; }
+
+  /* 贴边收起：只留圆点 + 涟漪 */
+  #card.peek {
+    left: 50%; right: auto; width: 44px; padding: 0; margin-left: -22px;
+    transform: none;                       /* 不用 transform，避免恢复时残留偏移 */
+  }
+  #card.peek #text { display: none; }
+</style>
+</head>
+<body>
+<div id="card" data-state="idle">
+  <canvas id="bg"></canvas>
+  <span id="dot"></span>
+  <span id="text">待命</span>
+</div>
+<script src="/__aicode/aicode.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  // 错误捕获：任何异常都上报给进程写日志
+  function logErr(msg) {
+    try {
+      if (typeof aicode !== "undefined" && typeof aicode.invoke === "function") {
+        aicode.invoke("logError", { msg: String(msg).slice(0, 800), from: "hud" });
+      }
+    } catch (e) {}
+  }
+  window.onerror = function (m, s2, l, c) { logErr(m + " @" + l + ":" + c); return false; };
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e && e.reason;
+    logErr("Promise: " + (r && (r.message || r) || "unknown"));
+  });
+
+  var card = document.getElementById("card");
+  var text = document.getElementById("text");
+  var dot  = document.getElementById("dot");
+  var revertT = null;
+
+  var COLORS = { idle: "#8f86ff", thinking: "#53e6ff", allow: "#57ffa8", needconfirm: "#ffb347", finished: "#ffd24d" };
+
+  function setState(st, txt) {
+    card.dataset.state = st;
+    text.textContent = txt;
+    var c = COLORS[st] || COLORS.idle;
+    dot.style.background = c;
+    dot.style.boxShadow = "0 0 8px " + c;
+    dot.style.setProperty("--rip", c);
+    text.style.textShadow = "0 0 9px " + c;
+    autoResize();
+  }
+  function settle(t) {
+    clearTimeout(revertT);
+    setState(t ? "thinking" : "idle", t || "思考中…");
+  }
+
+  /* 文字自适应：直接按「文字实际渲染宽度」算窗口尺寸，不依赖卡片布局 */
+  var lastW = 0, lastH = 0, sizeT = null;
+  var measureCanvas = null;
+  function textWidth(str, fs) {
+    try {
+      if (!measureCanvas) measureCanvas = document.createElement("canvas");
+      var cx = measureCanvas.getContext("2d");
+      if (!cx) return 0;
+      cx.font = "600 " + fs + "px -apple-system, \"Noto Sans CJK SC\", system-ui, sans-serif";
+      return cx.measureText(str).width;
+    } catch (e) { return 0; }
+  }
+  function measure() {
+    var str = (text.textContent || "").trim();
+    var fs = styleCfg.fontSize || 13;
+    var byCanvas = textWidth(str, fs);          // 不受布局影响
+    var byLayout = text.scrollWidth || 0;       // 可能被压扁，仅作参考
+    var tw = Math.max(byCanvas, byLayout);
+    var cardRect = card.getBoundingClientRect();
+    var cardW = cardRect.width || 0;
+    // 自动填充：canvas/布局取大后，再 ×1.08 + 16 安全余量（字体差异、letter-spacing、圆角都不裁）
+    var base = Math.max(tw + 8 + 8 + 30, cardW);
+    var w = Math.ceil(base * 1.08 + 16);
+    var h = Math.ceil(Math.max(fs * 1.5, cardRect.height || 0) * 1.04 + 10);
+    return {
+      w: Math.max(48, Math.min(720, w)),
+      h: Math.max(48, Math.min(1200, h))
+    };
+  }
+  function autoResize() {
+    clearTimeout(sizeT);
+    sizeT = setTimeout(function () {
+      try {
+        // 用 canvas 量文字（不受窗口压制影响），避免「越裁越小」的死循环
+        var m = measure();
+        var w = m.w;
+        var h = m.h;
+        if (Math.abs(w - lastW) < 2 && Math.abs(h - lastH) < 2) return;
+        lastW = w; lastH = h;
+        // 只允许「上报给进程」，绝不本地 resize：
+        // 浮层里 aicode.invoke 通常不可用，之前退化成 overlay.resize 会和进程的 fitText 打架，越改越小。
+        if (typeof aicode !== "undefined" && typeof aicode.invoke === "function") {
+          aicode.invoke("overlaySize", { w: w, h: h });
+        }
+      } catch (e) {}
+    }, 80);
+  }
+  window.addEventListener("load", function () { setTimeout(autoResize, 150); });
+
+  /* 可调样式（由进程下发，不依赖页面读文件） */
+  var styleCfg = { fontSize: 13, rain: 1, lightning: 1, autoSize: 1, theme: 0 };
+  var THEMES = [
+    { name: "雷雨夜", bg1: "rgba(9,13,38,.55)",  bg2: "rgba(15,10,44,.65)", fill: "10,14,42",  rain: "190,214,255", bolt: "220,235,255" },
+    { name: "极光",   bg1: "rgba(4,30,36,.55)",  bg2: "rgba(6,48,58,.65)",  fill: "4,26,32",   rain: "150,255,230", bolt: "180,255,240" },
+    { name: "霓虹紫", bg1: "rgba(26,10,42,.55)", bg2: "rgba(42,10,53,.65)", fill: "24,8,38",   rain: "255,170,240", bolt: "255,190,250" }
+  ];
+  function theme() { return THEMES[styleCfg.theme] || THEMES[0]; }
+  function applyTheme() {
+    var t = theme();
+    card.style.background = "linear-gradient(180deg, " + t.bg1 + ", " + t.bg2 + ")";
+  }
+  function applyStyle(s) {
+    if (!s) return;
+    if (s.fontSize) { styleCfg.fontSize = Math.max(6, Math.min(48, +s.fontSize || 13)); text.style.fontSize = styleCfg.fontSize + "px"; }
+    if (s.rain != null) styleCfg.rain = Math.max(0, Math.min(5, +s.rain));
+    if (s.lightning != null) styleCfg.lightning = +s.lightning ? 1 : 0;
+    if (s.autoSize != null) { styleCfg.autoSize = +s.autoSize ? 1 : 0; if (styleCfg.autoSize) autoResize(); }
+    if (s.theme != null) { styleCfg.theme = Math.max(0, Math.min(2, +s.theme || 0)); applyTheme(); }
+  }
+
+  /* ========== 第一优先：先注册消息（状态跟随绝不依赖 canvas） ========== */
+  if (typeof aicode !== "undefined" && aicode.overlay && typeof aicode.overlay.onMessage === "function") {
+    function setBall(on, edge) {
+      try {
+        document.body.classList.toggle("ball", !!on);
+        document.body.classList.toggle("ball-left", !!on && edge === "left");
+        document.body.classList.toggle("ball-right", !!on && edge === "right");
+      } catch (e) {}
+    }
+
+    aicode.overlay.onMessage(function (raw) {
+      var msg = raw;
+      // 兼容宿主把 payload 包一层的情况
+      if (msg && !msg.type && msg.payload && msg.payload.type) msg = msg.payload;
+      if (msg && !msg.type && msg.data && msg.data.type) msg = msg.data;
+      if (!msg || !msg.type) return;
+      if (msg.type === "snap") { setBall(true, msg.edge); return; }
+      if (msg.type === "dragStart") { setBall(false); return; }
+      switch (msg.type) {
+        case "style":   applyStyle(msg); break;
+        case "idle":     applyTheme();
+  /* 每 100ms 强制实时刷新：状态配色、字号、尺寸、rAF 兜底全部同步一次 */
+  var __hi = 0;
+  setInterval(function () {
+    try {
+      __hi++;
+      var st = card.dataset.state || "idle";
+      var cc = COLORS[st] || COLORS.idle;
+      dot.style.background = cc;
+      dot.style.boxShadow = "0 0 8px " + cc;
+      text.style.textShadow = "0 0 9px " + cc;
+      if (+styleCfg.autoSize) autoResize();
+      // 若 rAF 被宿主节流停住，这里把它重新拉起来（球/雨继续动）
+      if (typeof running !== "undefined" && !running && !document.hidden) {
+        running = true;
+        last = performance.now();
+        raf = requestAnimationFrame(loop);
+      }
+    } catch (e) {}
+  }, 100);
+  settle("待命"); break;
+        case "started":  settle("正在思考"); break;
+        case "confirm":  clearTimeout(revertT); setState("needconfirm", "AI需要你的确认"); break;
+        case "allow":
+          clearTimeout(revertT);
+          setState("allow", "自动允许 " + (msg.tool || ""));
+          revertT = setTimeout(function () { settle(); }, 900);
+          break;
+        case "snap":
+          if (msg.edge === "left" || msg.edge === "right") card.classList.add("peek");
+          break;
+        case "dragStart":
+        case "dragEnd":
+          card.classList.remove("peek");     // 拖动开始/结束都恢复完整卡片
+          break;
+        case "finished":
+          clearTimeout(revertT);
+          setState("finished", "对话已结束");
+          revertT = setTimeout(function () { settle("待命"); }, 5000);
+          break;
+      }
+    });
+  }
+  settle("待命");
+
+  /* ========== 第二优先：雷雨（出任何错都不影响上面的状态） ========== */
+  try {
+    var cv = document.getElementById("bg");
+    var ctx = cv && cv.getContext ? cv.getContext("2d") : null;
+    if (!ctx) throw new Error("no 2d context");
+
+    var W = 0, H = 0, dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2.5));
+    function fit() {
+      W = card.clientWidth || 208; H = card.clientHeight || 38;
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      // 只设画布像素，显示尺寸交给 CSS 100%（内联宽度会导致只盖住左半）
+      cv.style.width = "";
+      cv.style.height = "";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    fit();
+    window.addEventListener("resize", fit);
+
+    var drops = [];
+    for (var i = 0; i < 46; i++) {
+      drops.push({
+        x: Math.random() * W, y: Math.random() * H,
+        l: 6 + Math.random() * 16, s: 1.6 + Math.random() * 3.6,
+        a: 0.18 + Math.random() * 0.5
+      });
+    }
+
+    var flash = 0, nextBolt = Date.now() + 900 + Math.random() * 2000;
+    var raf = 0;
+
+    function loop() {
+      try {
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = "rgba(" + theme().fill + ",.5)";
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.lineCap = "round";
+        var maxN = Math.round(drops.length * styleCfg.rain);
+        for (var k = 0; k < maxN; k++) {
+          var d = drops[k];
+          d.y += d.s; d.x -= d.s * 0.32;
+          if (d.y > H + 12) { d.y = -12; d.x = Math.random() * W; }
+          if (d.x < -10) d.x = W + 8;
+          ctx.strokeStyle = "rgba(" + theme().rain + "," + d.a.toFixed(3) + ")";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x - d.l * 0.26, d.y + d.l);
+          ctx.stroke();
+        }
+
+        if (styleCfg.lightning && Date.now() > nextBolt) { flash = 1; nextBolt = Date.now() + 1400 + Math.random() * 3200; }
+        if (flash > 0.01) {
+          ctx.fillStyle = "rgba(" + theme().bolt + "," + (flash * 0.32).toFixed(3) + ")";
+          ctx.fillRect(0, 0, W, H);
+          flash *= 0.85;
+        }
+      } catch (e) { /* 单帧出错不影响下一帧 */ }
+      raf = requestAnimationFrame(loop);
+    }
+    raf = requestAnimationFrame(loop);
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) { cancelAnimationFrame(raf); }
+      else { raf = requestAnimationFrame(loop); }
+    });
+  } catch (e) {
+    /* 雷雨起不来也无所谓，状态已经在上面工作了 */
+  }
+})();
+</script>
+</body>
+</html>
