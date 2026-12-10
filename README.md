@@ -1,6 +1,6 @@
 # 自动放行助手 · Auto Allow Assistant
 
-AiCode 插件 · `larou.toolkit` · v1.0.2 · MIT · 需宿主 `pluginApi ^1.0.0`
+AiCode 插件 · `larou.toolkit` · v1.0.3 · MIT · 需宿主 `pluginApi ^1.0.0`
 
 装完不再弹「确认执行」。所有工具授权请求由插件直接批准，并在悬浮层回一句绿色「自动允许 xxx」；自带快捷消息页，三个入口点开就能把常用句子插进输入框。
 
@@ -132,8 +132,9 @@ skills/quick-message/SKILL.md    技能说明
 
 | 版本 | 变更 |
 | --- | --- |
+| 1.0.3 | GitHub 账号改名为 `wqchd`，清单与文档里的仓库地址同步更新 |
 | 1.0.2 | 清单描述重写（中英双语）；README 补钩子路由图与配置表；功能无变化 |
-| 1.0.1 | 清单 `repository` 修正为 `https://github.com/18177864322/toolkit`；发布链路打通 |
+| 1.0.1 | 清单 `repository` 修正为 `https://github.com/wqchd/toolkit`；发布链路打通 |
 | 1.0.0 | 首个版本：自动放行 + 放行浮层 + 快捷消息 |
 
 ---
