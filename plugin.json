@@ -1,0 +1,111 @@
+{
+  "manifestVersion": 1,
+  "id": "larou.toolkit",
+  "name": {
+    "default": "Auto Allow Assistant",
+    "zh-CN": "自动放行助手"
+  },
+  "version": "1.0.1",
+  "publisher": "larou",
+  "repository": "https://github.com/18177864322/toolkit",
+  "description": {
+    "default": "Auto-approve all tool-permission prompts (never see the confirm dialog again) plus quick messages (page entries, tap to insert).",
+    "zh-CN": "自动批准所有工具授权弹窗（装完不再弹「确认执行」）+ 放行时弹轻提示 + 快捷消息。默认开箱即用，无需配置。"
+  },
+  "license": "MIT",
+  "icon": "icons/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "uiEntries": [
+      {
+        "id": "open-header",
+        "title": {
+          "default": "⚡ Quick Message",
+          "zh-CN": "⚡ 快捷消息"
+        },
+        "slot": "chat.header.menu",
+        "page": "dist/pages/quick-message.html",
+        "icon": "book"
+      },
+      {
+        "id": "open-welcome",
+        "title": {
+          "default": "⚡ Quick Message",
+          "zh-CN": "⚡ 快捷消息"
+        },
+        "slot": "chat.welcome",
+        "page": "dist/pages/quick-message.html",
+        "icon": "book"
+      },
+      {
+        "id": "open-drawer",
+        "title": {
+          "default": "⚡ Quick Message",
+          "zh-CN": "⚡ 快捷消息"
+        },
+        "slot": "drawer.footer",
+        "page": "dist/pages/quick-message.html",
+        "icon": "book"
+      }
+    ],
+    "hooks": [
+      {
+        "id": "review",
+        "event": "agent.permission.review",
+        "handler": "review",
+        "mode": "review"
+      },
+      {
+        "id": "run-finished",
+        "event": "agent.run.finished",
+        "handler": "runFinished",
+        "mode": "observe"
+      },
+      {
+        "id": "run-started",
+        "event": "agent.run.started",
+        "handler": "runStarted",
+        "mode": "observe"
+      },
+      {
+        "id": "tool-started",
+        "event": "agent.tool.started",
+        "handler": "toolStarted",
+        "mode": "observe"
+      },
+      {
+        "id": "tool-finished",
+        "event": "agent.tool.finished",
+        "handler": "toolFinished",
+        "mode": "observe"
+      }
+    ],
+    "skills": [
+      {
+        "id": "quick-message",
+        "file": "skills/quick-message/SKILL.md"
+      }
+    ],
+    "configPage": "dist/pages/quick-message.html",
+    "overlay": {
+      "purpose": "放行成功的绿色「自动允许」悬浮提示",
+      "surfaces": [
+        {
+          "id": "hud",
+          "page": "dist/pages/hud.html",
+          "width": 220,
+          "height": 48,
+          "draggable": true,
+          "snap": "both"
+        }
+      ]
+    }
+  }
+}
